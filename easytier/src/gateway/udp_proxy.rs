@@ -61,11 +61,27 @@ impl UdpNatEntry {
         src_peer_id: PeerId,
         my_peer_id: PeerId,
         src_socket: SocketAddr,
+        preferred_port: Option<u16>,
         denied: bool,
     ) -> Result<Self, Error> {
-        // TODO: try use src port, so we will be ip restricted nat type
+        // Reuse the source port of the sender when it is free: peers such as Apple
+        // Screen Sharing (VNC high performance) answer to the same port on both ends of
+        // the media flow instead of to the observed source port, so a random NAT port
+        // would silently drop every reply.
         let socket = (!denied)
-            .then(|| bind().addr("0.0.0.0:0".parse().unwrap()).call())
+            .then(|| {
+                preferred_port
+                    .and_then(|port| {
+                        bind()
+                            .addr(SocketAddr::from(([0, 0, 0, 0], port)))
+                            .call()
+                            .ok()
+                    })
+                    .map_or_else(
+                        || bind().addr("0.0.0.0:0".parse().unwrap()).call(),
+                        Ok,
+                    )
+            })
             .transpose()?;
 
         Ok(Self {
@@ -84,6 +100,10 @@ impl UdpNatEntry {
     pub fn stop(&self) {
         self.stopped
             .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     async fn compose_ipv4_packet(
@@ -324,6 +344,18 @@ impl UdpProxy {
         let nat_key = UdpNatKey {
             src_socket: SocketAddr::new(ipv4.get_source().into(), udp_packet.get_source()),
         };
+        let src_port = udp_packet.get_source();
+        let preferred_port = (src_port != 0
+            && !self.nat_table.iter().any(|e| {
+                e.key() != &nat_key
+                    && !e.value().is_stopped()
+                    && e.value()
+                        .socket
+                        .as_ref()
+                        .and_then(|s| s.local_addr().ok())
+                        .is_some_and(|a| a.port() == src_port)
+            }))
+        .then_some(src_port);
         let nat_entry = self
             .nat_table
             .entry(nat_key)
@@ -338,6 +370,7 @@ impl UdpProxy {
                     hdr.from_peer_id.get(),
                     hdr.to_peer_id.get(),
                     nat_key.src_socket,
+                    preferred_port,
                     denied,
                 )?))
             })
