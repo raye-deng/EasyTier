@@ -1,0 +1,51 @@
+name: Android release signing preflight
+on:
+  push:
+    branches: [work/android-signing-check]
+permissions:
+  contents: read
+jobs:
+  certificate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify original release signer is configured
+        shell: bash
+        env:
+          EASYTIER_ANDROID_KEYSTORE_B64: ${{ secrets.EASYTIER_ANDROID_KEYSTORE_B64 }}
+          EASYTIER_ANDROID_STORE_PASSWORD: ${{ secrets.EASYTIER_ANDROID_STORE_PASSWORD }}
+          EASYTIER_ANDROID_KEY_ALIAS: ${{ secrets.EASYTIER_ANDROID_KEY_ALIAS }}
+          EASYTIER_ANDROID_KEY_PASSWORD: ${{ secrets.EASYTIER_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for key in EASYTIER_ANDROID_KEYSTORE_B64 EASYTIER_ANDROID_STORE_PASSWORD EASYTIER_ANDROID_KEY_ALIAS EASYTIER_ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!key}" ]]; then
+              printf '::error::Missing repository Actions secret: %s\n' "$key"
+              missing=1
+            fi
+          done
+          (( missing == 0 )) || exit 1
+          umask 077
+          d="$(mktemp -d "$RUNNER_TEMP/easytier-signer.XXXXXX")"
+          trap 'rm -rf -- "$d"' EXIT
+          if ! printf '%s' "$EASYTIER_ANDROID_KEYSTORE_B64" | base64 --decode > "$d/release.keystore"; then
+            echo '::error::The keystore secret is not valid base64.'
+            exit 1
+          fi
+          if ! keytool -exportcert -keystore "$d/release.keystore" -storepass:env EASYTIER_ANDROID_STORE_PASSWORD -alias "$EASYTIER_ANDROID_KEY_ALIAS" -file "$d/cert.der" >/dev/null 2>&1; then
+            echo '::error::Cannot open the configured keystore or find the configured alias.'
+            exit 1
+          fi
+          read -r fingerprint _ < <(sha256sum "$d/cert.der")
+          if [[ "$fingerprint" != 972b69bc8318caf5b34760ce3f5a71e021855e76f9644aca61eef71745f91971 ]]; then
+            echo '::error::The configured certificate is not the published 2.6.4-dns.1 signing certificate.'
+            exit 1
+          fi
+          touch "$d/smoke.txt"
+          jar --create --file "$d/smoke.jar" -C "$d" smoke.txt
+          if ! jarsigner -keystore "$d/release.keystore" -storepass:env EASYTIER_ANDROID_STORE_PASSWORD -keypass:env EASYTIER_ANDROID_KEY_PASSWORD "$d/smoke.jar" "$EASYTIER_ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            echo '::error::The configured private key cannot sign with the supplied credentials.'
+            exit 1
+          fi
+          echo 'The original signer matches and can sign. No APK or release created.'
