@@ -59,7 +59,7 @@ impl RequestHandler for CatalogRequestHandler {
                 use hickory_server::authority::MessageResponseBuilder;
                 let mut header = Header::response_from_request(request.header());
                 header.set_recursion_available(true);
-                let response = MessageResponseBuilder::new(request.raw_queries()).build_no_records(header);
+                let response = MessageResponseBuilder::from_message_request(request).build_no_records(header);
                 return response_handle.send_response(response).await.unwrap_or_else(|_| {
                     header.set_response_code(ResponseCode::ServFail);
                     header.into()
