@@ -152,6 +152,7 @@ export interface NetworkConfig {
   instance_recv_bps_limit: number | null
   mapped_listeners: string[]
 
+  split_dns?: Record<string, string>
   enable_magic_dns?: boolean
   enable_private_mode?: boolean
 

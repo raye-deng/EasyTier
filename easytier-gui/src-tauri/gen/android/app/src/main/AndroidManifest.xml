@@ -14,7 +14,7 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
             android:label="@string/main_activity_title"
-            android:name=".MainActivity"
+            android:name="com.kkrainbow.easytier.MainActivity"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>
@@ -23,7 +23,7 @@
             </intent-filter>
         </activity>
         <service
-            android:name=".MainForegroundService"
+            android:name="com.kkrainbow.easytier.MainForegroundService"
             android:foregroundServiceType="dataSync"
             android:enabled="true"
             android:exported="false">

@@ -56,6 +56,7 @@ pub fn gen_default_flags() -> Flags {
         disable_relay_kcp: false,
         enable_relay_foreign_network_kcp: false,
         accept_dns: false,
+        split_dns: Default::default(),
         private_mode: false,
         enable_quic_proxy: false,
         disable_quic_input: false,

@@ -430,7 +430,13 @@ function showEventLogs() {
           </div>
         </template>
         <template #content>
-          <DataTable :value="peerRouteInfos" column-resize-mode="fit" table-class="w-full">
+          <ul class="link-peers">
+            <li v-for="(item, idx) in peerRouteInfos" :key="item.route.hostname + ':' + idx">
+              <div><strong>{{ item.route.hostname || '—' }}</strong><small>{{ ipFormat(item as PeerRoutePair) }}</small></div>
+              <div><span>{{ routeCost(item) }}</span><small>{{ latencyMs(item as PeerRoutePair) }}</small></div>
+            </li>
+          </ul>
+          <DataTable class="link-peer-table" :value="peerRouteInfos" column-resize-mode="fit" table-class="w-full">
             <Column :field="ipFormat" :header="t('virtual_ipv4')" />
             <Column :header="t('hostname')">
               <template #body="slotProps">

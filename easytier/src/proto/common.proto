@@ -77,6 +77,7 @@ message FlagsInConfig {
   bool disable_upnp = 40;
   bool disable_relay_data = 41;
   bool enable_udp_broadcast_relay = 42;
+  map<string,string> split_dns = 1001; // suffix -> loopback TCP port-forward endpoint
 }
 
 message RpcDescriptor {

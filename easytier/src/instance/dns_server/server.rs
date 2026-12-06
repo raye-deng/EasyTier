@@ -81,6 +81,13 @@ impl Server {
     }
 
     fn try_new(config: RunConfig) -> Result<Self> {
+        Self::with_forwarders(config, std::iter::empty())
+    }
+
+    pub fn with_forwarders<'a>(
+        config: RunConfig,
+        rules: impl Iterator<Item = (&'a String, &'a String)>,
+    ) -> Result<Self> {
         let mut catalog = Catalog::new();
         for (domain, records) in config.zones().iter() {
             let zone = rr::Name::from_str(domain.as_str())?;
@@ -115,6 +122,19 @@ impl Server {
 
         catalog.upsert(rr::Name::from_str(".")?.into(), vec![Arc::new(auth)]);
 
+        for (suffix, endpoint) in rules {
+            let addr: SocketAddr = endpoint.parse().context("invalid split DNS endpoint")?;
+            anyhow::ensure!(addr.ip().is_loopback() && addr.port() != 0, "split DNS needs a loopback port forward");
+            let zone = rr::Name::from_str(suffix)?;
+            let ns = hickory_resolver::config::NameServerConfig::new(
+                addr, hickory_proto::xfer::Protocol::Tcp,
+            );
+            let forward = ForwardAuthority::builder_with_config(
+                ForwardConfig { name_servers: vec![ns].into(), options: None },
+                TokioConnectionProvider::default(),
+            ).build()?;
+            catalog.upsert(zone.into(), vec![Arc::new(forward)]);
+        }
         let catalog = Arc::new(RwLock::new(catalog));
         let handler = CatalogRequestHandler::new(catalog.clone());
         let server = ServerFuture::new(handler);

@@ -524,7 +524,8 @@ impl MagicDnsServerInstance {
             .general(GeneralConfigBuilder::default().build()?)
             .excluded_forward_nameservers(vec![fake_ip.into()])
             .build()?;
-        let mut dns_server = Server::new(dns_config);
+        let split_dns = peer_mgr.get_global_ctx().config.get_flags().split_dns;
+        let mut dns_server = Server::with_forwarders(dns_config, split_dns.iter())?;
         dns_server.run().await?;
 
         if !tun_inet.contains(&fake_ip)

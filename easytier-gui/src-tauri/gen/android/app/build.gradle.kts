@@ -49,11 +49,11 @@ android {
     namespace = "com.kkrainbow.easytier"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.kkrainbow.easytier"
+        applicationId = "com.rayedeng.easytier"
         minSdk = 24
         targetSdk = 34
-        versionCode = tauriVersionCode
-        versionName = tauriVersionName
+        versionCode = tauriVersionCode * 10 + 1
+        versionName = "$tauriVersionName-dns.1"
     }
     signingConfigs {
         create("release") {
