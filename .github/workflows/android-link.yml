@@ -23,7 +23,7 @@ jobs:
           java-version: '21'
 
       - name: Setup Android SDK
-        run: sdkmanager 'build-tools;34.0.0' 'ndk;26.0.10792818' 'platforms;android-34'
+        run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'build-tools;34.0.0' 'ndk;26.0.10792818' 'platforms;android-34'
 
       - name: Setup Android Environment
         run: |
