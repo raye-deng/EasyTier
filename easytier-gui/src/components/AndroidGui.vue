@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import { useI18n } from 'vue-i18n'
 import { Api, Config, ConfigEditDialog, NetworkTypes, Utils } from 'easytier-frontend-lib'
 import type { AndroidVpnView } from '../composables/mobile_vpn'
+import easyTierLinkMark from './et-link-mark.webp'
 import './android-gui.css'
 
 type Tab = 'home' | 'networks' | 'peers' | 'settings'
@@ -352,7 +353,7 @@ const showNetworkList = computed(() => networkPage.value && (!screen.value || wi
   <div class="et-android" :data-theme="theme" :class="{ 'et-wide': wide, 'et-rail': rail, 'et-fold': wide && fold }" :style="cols">
     <input ref="fileInput" class="et-hidden" type="file" accept=".toml,application/toml,text/plain" @change="importFile">
     <nav v-if="rail || !screen || wide" class="et-nav" :aria-label="w('Main navigation','主导航')">
-      <svg v-if="rail" class="et-brand" viewBox="0 0 108 108" aria-hidden="true"><rect width="108" height="108" rx="28" fill="#164EB6"/><g transform="translate(9.72 9.72) scale(.82)"><path d="M34 72 55 52 74 34 M55 52 74 70" fill="none" stroke="#F2F7FF" stroke-width="8" stroke-linecap="round"/><circle cx="34" cy="72" r="9" fill="#F2F7FF"/><circle cx="55" cy="52" r="7" fill="#F2F7FF"/><circle cx="74" cy="34" r="11" fill="#9BC9FF"/><circle cx="74" cy="70" r="8" fill="#F2F7FF"/></g></svg>
+      <img v-if="rail" class="et-brand" :src="easyTierLinkMark" alt="" aria-hidden="true" />
       <button v-for="item in tabs" :key="item.id" :class="{ selected: tab === item.id }" :aria-current="tab === item.id ? 'page' : undefined" @click="changeTab(item.id)">
         <span class="et-nav-icon"><i :class="'pi pi-' + item.icon" aria-hidden="true" /></span>{{ item.name }}
       </button>

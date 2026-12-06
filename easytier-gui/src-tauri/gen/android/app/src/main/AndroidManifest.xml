@@ -6,7 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/et_link_launcher"
+        android:roundIcon="@mipmap/et_link_launcher_round"
         android:label="@string/app_name"
         android:theme="@style/Theme.easytier_gui"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
