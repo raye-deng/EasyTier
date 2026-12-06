@@ -2,6 +2,9 @@ name: Android Link ARM64
 on:
   push:
     branches: [android-split-dns]
+concurrency:
+  group: android-link-arm64
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -37,7 +40,7 @@ jobs:
           target: aarch64-linux-android
           gui: false
           pnpm: true
-          pnpm-build-filter: 'easytier-frontend-lib'
+          pnpm-build-filter: 'easytier-gui^...'
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: Swatinem/rust-cache@v2
