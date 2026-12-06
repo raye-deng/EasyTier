@@ -33,20 +33,13 @@ pub struct Server {
 }
 
 struct CatalogRequestHandler {
+    ipv4_only: Vec<LowerName>,
     catalog: Arc<RwLock<Catalog>>,
 }
 
 impl CatalogRequestHandler {
-    fn new(catalog: Arc<RwLock<Catalog>>) -> CatalogRequestHandler {
-        // let system_conf = read_system_conf();
-        // let recursor = match system_conf {
-        //     Ok((conf, _)) => RecursorBuilder::default().build(conf),
-        //     Err(_) => RecursorBuilder::default().build(get_default_resolver_config()),
-        // }
-        // // policy is security unware, this will never return an error
-        // .unwrap();
-
-        Self { catalog }
+    fn new(catalog: Arc<RwLock<Catalog>>, ipv4_only: Vec<LowerName>) -> Self {
+        Self { catalog, ipv4_only }
     }
 }
 
@@ -55,8 +48,24 @@ impl RequestHandler for CatalogRequestHandler {
     async fn handle_request<R: ResponseHandler>(
         &self,
         request: &Request,
-        response_handle: R,
+        mut response_handle: R,
     ) -> ResponseInfo {
+        if let Ok(info) = request.request_info() {
+            use hickory_proto::rr::RecordType::{AAAA, HTTPS, SVCB};
+            if matches!(info.query.query_type(), AAAA | HTTPS | SVCB)
+                && self.ipv4_only.iter().any(|zone| zone.zone_of(info.query.name()))
+            {
+                use hickory_proto::op::{Header, ResponseCode};
+                use hickory_server::authority::MessageResponseBuilder;
+                let mut header = Header::response_from_request(request.header());
+                header.set_recursion_available(true);
+                let response = MessageResponseBuilder::new(request.raw_queries()).build_no_records(header);
+                return response_handle.send_response(response).await.unwrap_or_else(|_| {
+                    header.set_response_code(ResponseCode::ServFail);
+                    header.into()
+                });
+            }
+        }
         self.catalog
             .read()
             .await
@@ -122,21 +131,25 @@ impl Server {
 
         catalog.upsert(rr::Name::from_str(".")?.into(), vec![Arc::new(auth)]);
 
+        let mut ipv4_only = Vec::new();
         for (suffix, endpoint) in rules {
+            let (suffix, only_v4) = suffix.strip_suffix("!v4")
+                .map_or((suffix.as_str(), false), |name| (name, true));
             let addr: SocketAddr = endpoint.parse().context("invalid split DNS endpoint")?;
             anyhow::ensure!(addr.ip().is_loopback() && addr.port() != 0, "split DNS needs a loopback port forward");
             let zone = rr::Name::from_str(suffix)?;
+            if only_v4 { ipv4_only.push(LowerName::new(&zone)); }
             let ns = hickory_resolver::config::NameServerConfig::new(
                 addr, hickory_proto::xfer::Protocol::Tcp,
             );
             let forward = ForwardAuthority::builder_with_config(
                 ForwardConfig { name_servers: vec![ns].into(), options: None },
                 TokioConnectionProvider::default(),
-            ).build()?;
+            ).build().map_err(anyhow::Error::msg)?;
             catalog.upsert(zone.into(), vec![Arc::new(forward)]);
         }
         let catalog = Arc::new(RwLock::new(catalog));
-        let handler = CatalogRequestHandler::new(catalog.clone());
+        let handler = CatalogRequestHandler::new(catalog.clone(), ipv4_only);
         let server = ServerFuture::new(handler);
 
         Ok(Self {
