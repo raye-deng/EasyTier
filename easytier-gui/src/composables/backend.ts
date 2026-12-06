@@ -95,6 +95,14 @@ export async function saveNetworkConfig(cfg: NetworkConfig) {
   return await invoke('save_network_config', { cfg: NetworkTypes.toBackendNetworkConfig(cfg) })
 }
 
+export async function getSavedLocalProfile(instanceId: string) {
+  return invoke<NetworkConfig | null>('get_saved_local_profile', { instanceId })
+}
+
+export async function saveLocalProfileWithoutRestart(expected: NetworkConfig, config: NetworkConfig) {
+  return invoke('save_local_profile_without_restart', { expected, config })
+}
+
 export async function validateConfig(cfg: NetworkConfig) {
   return await invoke<ValidateConfigResponse>('validate_config', { cfg: NetworkTypes.toBackendNetworkConfig(cfg) })
 }

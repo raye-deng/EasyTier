@@ -4,14 +4,20 @@ import { useI18n } from 'vue-i18n'
 import { Api, Config, ConfigEditDialog, NetworkTypes, Utils } from 'easytier-frontend-lib'
 import type { AndroidVpnView } from '../composables/mobile_vpn'
 import easyTierLinkMark from './et-link-mark.webp'
+import AndroidNetworkDns from './AndroidNetworkDns.vue'
+import AndroidNetworkRoutes from './AndroidNetworkRoutes.vue'
+import { changedNetworkFields, cloneNetworkProfile, mergeNetworkDraft } from './android-network-draft'
 import './android-gui.css'
 
 type Tab = 'home' | 'networks' | 'peers' | 'settings'
-type Page = 'network' | 'peers' | 'peer' | 'config' | 'advanced' | 'logs' | 'picker'
+type Page = 'network' | 'peers' | 'peer' | 'config' | 'advanced' | 'logs' | 'picker' | 'dns' | 'routes'
 interface Screen { page: Page; id?: string; peer?: string }
 interface Entry { id: string; running: boolean; meta?: Api.NetworkMeta }
 const props = defineProps<{
-  api: Api.RemoteClient
+  api: Api.RemoteClient & {
+    get_saved_local_profile?: (id: string) => Promise<NetworkTypes.NetworkConfig | null>
+    save_local_profile_without_restart?: (expected: NetworkTypes.NetworkConfig, config: NetworkTypes.NetworkConfig) => Promise<void>
+  }
   vpn: () => AndroidVpnView
   retryVpn: (id: string) => Promise<void>
   copy: (value: string) => Promise<void>
@@ -34,6 +40,29 @@ const tabs = computed(() => [
 const stack = ref<Screen[]>([])
 const screen = computed(() => stack.value.at(-1))
 const draft = ref<NetworkTypes.NetworkConfig>()
+const servicesDraft = ref<NetworkTypes.NetworkConfig>()
+const servicesBase = shallowRef<NetworkTypes.NetworkConfig>()
+const servicesRuntime = shallowRef<NetworkTypes.NetworkConfig>()
+const servicesWritable = ref(false)
+const servicesReview = ref(false)
+const dnsPanel = ref<{back(): boolean; hasUnstagedEdits?: () => boolean}>()
+const routePanel = ref<{back(): boolean; hasUnstagedEdits?: () => boolean}>()
+const servicesPage = computed(() => screen.value?.page === 'dns' || screen.value?.page === 'routes')
+const servicesDirty = computed(() => servicesDraft.value && servicesBase.value
+  ? changedNetworkFields(servicesBase.value, servicesDraft.value) : [])
+const servicesPending = computed(() => servicesBase.value && servicesRuntime.value
+  ? changedNetworkFields(servicesRuntime.value, servicesBase.value) : [])
+const serviceChangeLabels = computed(() => [...new Set([
+  ...servicesDirty.value, ...servicesPending.value,
+].map(key => ({
+  enable_magic_dns: w('Use EasyTier DNS','使用 EasyTier DNS'),
+  split_dns: w('Split DNS rules','DNS 分流规则'),
+  port_forwards: w('DNS forwarding endpoints','DNS 转发入口'),
+  enable_manual_routes: w('Manual routes','本机手动路由'),
+  routes: w('Manual routes','本机手动路由'),
+  proxy_cidrs: w('Local subnet advertisements','本机子网宣告'),
+  proxy_cidr_allow: w('Keep existing access restrictions','保留已有访问限制'),
+})[key]))])
 const configDialog = ref(false)
 const advancedGroup = ref<'network'|'ports'|'acl'>()
 const unmask = ref(false)
@@ -82,6 +111,21 @@ const running = (id?: string) => entries.value.some(n => n.id === id && n.runnin
 const entry = computed(() => entries.value.find(n => n.id === instance.value))
 const activeId = computed(() => screen.value?.id ?? instance.value)
 const activeEntry = computed(() => entries.value.find(n => n.id === activeId.value))
+const serviceSnapshot = computed(() => vpn.value.snapshot?.id === activeId.value ? vpn.value.snapshot : undefined)
+const vpnDnsState = computed(() => {
+  if (!activeEntry.value?.running) return 'inactive' as const
+  if (!serviceSnapshot.value) return 'unknown' as const
+  if (servicesPending.value.includes('split_dns') || servicesPending.value.includes('port_forwards')
+    || servicesPending.value.includes('enable_magic_dns')) return 'pending' as const
+  if (servicesBase.value?.enable_magic_dns)
+    return serviceSnapshot.value.dns === '100.100.100.101' ? 'applied' as const : 'pending' as const
+  return serviceSnapshot.value.dns ? 'pending' as const : 'disabled' as const
+})
+const peerSubnets = computed(() => {
+  const route = info.value?.peer_route_pairs?.find(pair => String(pair.route?.peer_id) === screen.value?.peer)?.route
+  const next = info.value?.peer_route_pairs?.find(pair => pair.route?.peer_id === route?.next_hop_peer_id)?.route
+  return { cidrs: route?.proxy_cidrs ?? [], next: next?.hostname || (route?.next_hop_peer_id ? String(route.next_hop_peer_id) : '') }
+})
 const name = (e?: Entry) => e?.meta?.network_name || e?.id || w('Select a network','选择网络')
 const isEditable = (e?: Entry) => !!e?.meta && Api.ConfigFilePermission.isEditable(e.meta.config_permission)
 const canStop = (e?: Entry) => !!e?.meta && Api.ConfigFilePermission.isDeletable(e.meta.config_permission)
@@ -145,6 +189,8 @@ const pageTitle = computed(() => {
     case 'peers': return w('Network peers','网络节点')
     case 'peer': return isLocal.value ? info.value?.my_node_info?.hostname || w('This device','本机') : peer.value?.title || w('Peer details','节点详情')
     case 'config': return entries.value.some(e => e.id === draft.value?.instance_id) ? w('Edit network','编辑网络') : w('New network','新建网络')
+    case 'dns': return 'DNS'
+    case 'routes': return w('Subnet routes','子网路由')
     case 'advanced': return w('Advanced settings','高级设置')
     case 'logs': return w('Event log','事件日志')
     case 'picker': return w('Choose a network','选择网络')
@@ -220,7 +266,30 @@ onUnmounted(() => {
   window.removeEventListener('easytier-fold', onFold)
   window.removeEventListener('easytier-android-back', onBack)
 })
+function hasUnstagedServiceForm() {
+  return Boolean(dnsPanel.value?.hasUnstagedEdits?.() || routePanel.value?.hasUnstagedEdits?.())
+}
+function reviewServices() {
+  if (hasUnstagedServiceForm()) {
+    issue.value = w('Stage or cancel the open edit before reviewing.', '请先将当前编辑保存到草稿，或取消这项编辑。')
+    return
+  }
+  issue.value = ''
+  servicesReview.value = true
+}
+function releaseServices(ask = true) {
+  if (ask && (servicesDirty.value.length || hasUnstagedServiceForm()) && !window.confirm(w('Discard unsaved network service changes?', '放弃未保存的网络服务修改？')))
+    return false
+  servicesDraft.value = undefined
+  servicesBase.value = undefined
+  servicesRuntime.value = undefined
+  servicesReview.value = false
+  servicesWritable.value = false
+  return true
+}
 function changeTab(next: Tab) {
+  if (busy.value) return
+  if (servicesDraft.value && !releaseServices()) return
   if (draft.value && !window.confirm(w('Discard unsaved changes?', '放弃未保存的修改？'))) return
   draft.value = undefined
   tab.value = next
@@ -235,6 +304,14 @@ function open(page: Page, id = activeId.value, key?: string) {
   void nextTick(() => panel.value?.scrollTo(0,0))
 }
 function back() {
+  if (busy.value) return
+  if (servicesPage.value) {
+    if (servicesReview.value) { servicesReview.value = false; return }
+    if (screen.value?.page === 'routes' && routePanel.value?.hasUnstagedEdits?.()
+      && !window.confirm(w('Discard the open route edit?', '放弃正在编辑的路由？'))) return
+    const panel = screen.value?.page === 'dns' ? dnsPanel.value : routePanel.value
+    if (panel?.back() || !releaseServices()) return
+  }
   if (screen.value?.page === 'advanced' && advancedGroup.value) {
     advancedGroup.value = undefined
     return
@@ -269,6 +346,63 @@ function edit(id: string) {
     draft.value = NetworkTypes.normalizeNetworkConfig(data)
     open('config', id)
   })
+}
+function openServices(page: 'dns' | 'routes') {
+  const entry = activeEntry.value
+  if (!entry) return
+  void action(async () => {
+    const [runtime, saved] = await Promise.all([
+      props.api.get_network_config(entry.id),
+      props.api.get_saved_local_profile?.(entry.id),
+    ])
+    const base = saved ?? runtime
+    if (base.instance_id !== entry.id) throw new Error('Profile mismatch')
+    servicesWritable.value = Boolean(saved && props.api.save_local_profile_without_restart && isEditable(entry) && canStop(entry))
+    servicesBase.value = cloneNetworkProfile(base)
+    servicesDraft.value = cloneNetworkProfile(base)
+    servicesRuntime.value = entry.running ? cloneNetworkProfile(runtime) : undefined
+    servicesReview.value = false
+    open(page, entry.id)
+  })
+}
+function commitServices(apply: boolean) {
+  void action(async () => {
+    const id = activeId.value
+    const base = servicesBase.value
+    const pending = servicesDraft.value
+    if (!id || !base || !pending || !servicesWritable.value || !props.api.save_local_profile_without_restart || !props.api.get_saved_local_profile)
+      throw new Error('Profile is not editable')
+    const [fresh, metas, ids] = await Promise.all([
+      props.api.get_saved_local_profile(id),
+      props.api.get_network_metas([id]),
+      props.api.list_network_instance_ids(),
+    ])
+    const meta = metas.metas[id]
+    if (!fresh || !meta || !Api.ConfigFilePermission.isEditable(meta.config_permission) || !Api.ConfigFilePermission.isDeletable(meta.config_permission))
+      throw new Error('Profile is not editable')
+    if (!servicesDirty.value.length && changedNetworkFields(base, fresh).length)
+      throw new Error('Saved profile changed')
+    const updated = mergeNetworkDraft(base, fresh, pending)
+    await props.api.validate_config(updated)
+    const isRunning = ids.running_inst_ids.some(uuid => Utils.UuidToStr(uuid) === id)
+    if (apply && isRunning) {
+      await props.api.run_network(updated, true)
+    } else {
+      await props.api.save_local_profile_without_restart(fresh, updated)
+    }
+    servicesBase.value = cloneNetworkProfile(updated)
+    servicesDraft.value = cloneNetworkProfile(updated)
+    if (apply && isRunning) servicesRuntime.value = cloneNetworkProfile(updated)
+    servicesReview.value = false
+    note.value = apply && isRunning
+      ? w('Restart requested. Check the VPN status for confirmation.', '已请求应用，请查看 VPN 状态确认。')
+      : w('Saved without restarting the active connection.', '已保存，当前连接没有重启。')
+  })
+}
+function openRoutePeer(id: string) {
+  // Keep the scoped subnet screen (and its local editor state) when returning from a peer.
+  if (!activeId.value || !id) return
+  open('peer', activeId.value, id)
 }
 function save(connect: boolean) {
   void action(async () => {
@@ -344,9 +478,11 @@ function copyValue(data: string) {
 }
 const peersPage = computed(() => screen.value?.page === 'peers' || screen.value?.page === 'peer' || (!screen.value && tab.value === 'peers'))
 const networkPage = computed(() => tab.value === 'networks' && !peersPage.value)
-const persistentList = computed(() => wide.value && (peersPage.value || networkPage.value))
+const persistentList = computed(() => wide.value && !servicesPage.value && (peersPage.value || networkPage.value))
 const showPeerList = computed(() => peersPage.value && (screen.value?.page !== 'peer' || wide.value))
-const showNetworkList = computed(() => networkPage.value && (!screen.value || wide.value))
+const showNetworkList = computed(() => networkPage.value && !servicesPage.value && (!screen.value || wide.value))
+const keepServicesMounted = computed(() => stack.value.some(s => s.page === 'dns' || s.page === 'routes'))
+const servicesMode = computed(() => stack.value.slice().reverse().find(s => s.page === 'dns' || s.page === 'routes')?.page)
 </script>
 
 <template>
@@ -403,7 +539,36 @@ const showNetworkList = computed(() => networkPage.value && (!screen.value || wi
           <button v-if="info?.my_node_info" class="et-row" @click="screen?.page === 'peer' ? stack[stack.length-1] = {page:'peer',id:activeId,peer:'local'} : open('peer',activeId,'local')"><span class="et-glyph"><i class="pi pi-mobile"/></span><span class="et-grow"><strong>{{ w('This device','本机') }} · {{ info.my_node_info.hostname }}</strong><small>{{ ip }}</small></span><i class="pi pi-angle-right"/></button>
         </div>
       </section>
-      <section v-if="!showNetworkList && !showPeerList || persistentList || (wide && tab === 'home' && !screen)" ref="panel" class="et-pane et-main" :class="{ 'et-home-primary': !screen && tab === 'home' }">
+      <section v-if="keepServicesMounted && servicesDraft" v-show="servicesPage" class="et-pane et-service-page">
+        <header class="et-header">
+          <button class="et-iconbtn" :aria-label="w('Back','返回')" @click="back"><i class="pi pi-angle-left"/></button>
+          <h1>{{ servicesReview ? w('Review changes','确认应用配置') : pageTitle }}</h1>
+        </header>
+        <p class="et-sub et-muted">{{ name(activeEntry) }} · {{ w('This network profile', '此网络配置') }}</p>
+        <p v-if="issue" class="et-alert" role="alert">{{ issue }}</p>
+        <p v-if="note" class="et-privacy" role="status">{{ note }}</p>
+        <p v-if="!servicesWritable" class="et-privacy">{{ w('This profile is not editable on this device.', '此配置在本机仅可查看。') }}</p>
+        <div v-show="!servicesReview" class="et-service-body">
+          <AndroidNetworkDns v-if="servicesMode === 'dns'" ref="dnsPanel" :draft="servicesDraft" :editable="servicesWritable && !busy" :zh="zh" :wide="wide" :vpn-dns-state="vpnDnsState"/>
+          <AndroidNetworkRoutes v-else ref="routePanel" :draft="servicesDraft" :editable="servicesWritable && !busy" :zh="zh" :wide="wide"
+            :info="info" :installed-routes="serviceSnapshot?.routes" :running="Boolean(activeEntry?.running)" @peer="openRoutePeer"/>
+          <div v-if="servicesWritable && (servicesDirty.length || servicesPending.length)" class="et-buttons et-sticky et-service-actions">
+            <button class="et-button primary" :disabled="busy" @click="reviewServices">
+              {{ servicesDirty.length ? w('Review draft', '核对草稿改动') : w('Apply saved configuration', '应用已保存的配置') }}
+            </button>
+          </div>
+        </div>
+        <div v-if="servicesReview" class="et-service-review">
+          <h2>{{ w('Changes to this profile', '本次改动') }}</h2>
+          <ul class="et-card"><li v-for="label in serviceChangeLabels" :key="label">{{ label }}</li></ul>
+          <p class="et-privacy">{{ w('Save only does not restart the live connection. Applying while connected may interrupt it briefly. If application fails, the draft stays here.', '仅保存不重启当前连接。连接中应用可能短暂中断；操作失败时保留草稿。') }}</p>
+          <div class="et-buttons">
+            <button v-if="servicesDirty.length" class="et-button" :disabled="busy" @click="commitServices(false)">{{ w('Save only','仅保存') }}</button>
+            <button class="et-button primary" :disabled="busy" @click="commitServices(true)">{{ w('Save and apply','保存并应用') }}</button>
+          </div>
+        </div>
+      </section>
+      <section v-if="!servicesPage && (!showNetworkList && !showPeerList || persistentList || (wide && tab === 'home' && !screen))" ref="panel" class="et-pane et-main" :class="{ 'et-home-primary': !screen && tab === 'home' }">
         <header class="et-header">
           <button v-if="screen && screen.page !== 'peers'" class="et-iconbtn" :aria-label="w('Back','返回')" @click="back"><i class="pi pi-angle-left"/></button>
           <h1>{{ persistentList && !screen ? (tab === 'networks' ? w('Network details','网络详情') : w('Peer details','节点详情')) : pageTitle }}</h1>
@@ -436,6 +601,10 @@ const showNetworkList = computed(() => networkPage.value && (!screen.value || wi
           <p class="et-sub et-muted">{{ w('Local configuration / Network details','本机配置 / 网络详情') }}</p>
           <div class="et-card et-summary"><span class="et-pill" :class="{neutral:!activeEntry.running}">{{ activeEntry.running ? w('Running','已运行') : w('Stopped','已停止') }}</span><h2>{{ ip }}</h2><button v-if="ip !== '—'" class="et-iconbtn" :aria-label="w('Copy address','复制地址')" @click="copyValue(ip)"><i class="pi pi-copy"/></button><p>{{ w('Virtual IPv4','虚拟 IPv4') }} · {{ peerRows.length }} {{ w('reachable peers','个可达节点') }}</p></div>
           <button v-if="activeEntry.running" class="et-button primary et-full" @click="open('peers')"><i class="pi pi-sitemap"/> {{ w('View peers','查看节点') }} ({{ peerRows.length }})</button>
+          <h2>{{ w('Network services','网络服务') }}</h2>
+          <button class="et-row" :disabled="busy" @click="openServices('dns')"><span class="et-glyph"><i class="pi pi-globe"/></span><span class="et-grow"><strong>DNS</strong><small>{{ w('Split rules and forwarding endpoints','分流规则和转发入口') }}</small></span><i class="pi pi-angle-right"/></button>
+          <button class="et-row" :disabled="busy" @click="openServices('routes')"><span class="et-glyph"><i class="pi pi-sitemap"/></span><span class="et-grow"><strong>{{ w('Subnet routes','子网路由') }}</strong><small>{{ w('Peer advertisements and local settings','节点宣告与本机配置') }}</small></span><i class="pi pi-angle-right"/></button>
+          <h2>{{ w('Configuration and diagnostics','配置与诊断') }}</h2>
           <button v-if="isEditable(activeEntry)" class="et-row" :disabled="busy" @click="edit(activeEntry.id)"><span class="et-glyph"><i class="pi pi-cog"/></span><span class="et-grow"><strong>{{ w('Edit configuration','编辑配置') }}</strong><small>{{ w('Basic and advanced settings','基础配置和高级设置') }}</small></span><i class="pi pi-angle-right"/></button>
           <button class="et-row" :disabled="busy" @click="exportConfig(activeEntry)"><span class="et-glyph"><i class="pi pi-file-export"/></span><span class="et-grow"><strong>{{ w('Export TOML','导出 TOML') }}</strong><small>{{ w('Contains private configuration','包含配置，请妥善保管') }}</small></span><i class="pi pi-angle-right"/></button>
           <button class="et-row" @click="open('logs')"><span class="et-glyph"><i class="pi pi-file"/></span><span class="et-grow"><strong>{{ w('Event log','事件日志') }}</strong><small>{{ w('Connection activity','查看此网络的连接事件') }}</small></span><i class="pi pi-angle-right"/></button>
@@ -448,6 +617,16 @@ const showNetworkList = computed(() => networkPage.value && (!screen.value || wi
           <div class="et-card et-summary"><div class="et-item"><span class="et-glyph"><i :class="isLocal ? 'pi pi-mobile' : 'pi pi-desktop'"/></span><div><strong>{{ pageTitle }}</strong><br><span class="et-pill">{{ isLocal ? w('Local','本机') : peer?.direct ? w('Direct','直连') : w('Relay','中继') }}</span></div></div>
             <h2>{{ (isLocal ? ip : peer?.address) || '—' }}</h2><button v-if="isLocal ? ip !== '—' : peer?.address" class="et-iconbtn" :aria-label="w('Copy address','复制地址')" @click="copyValue(isLocal ? ip : peer?.address || '')"><i class="pi pi-copy"/></button></div>
           <template v-if="peer"><h2>{{ w('Connection quality','连接质量') }}</h2><div class="et-card"><div class="et-metrics"><div><strong>{{ delay(peer.delay) }}</strong><small>{{ w('Latency','延迟') }}</small></div><div><strong>{{ peer.loss == null ? '—' : peer.loss + '%' }}</strong><small>{{ w('Packet loss','丢包率') }}</small></div><div><strong>{{ peer.proto || '—' }}</strong><small>{{ w('Tunnel','隧道协议') }}</small></div></div><div class="et-traffic"><strong>↑ {{ bytes(peer.tx) }}</strong><strong>↓ {{ bytes(peer.rx) }}</strong></div></div></template>
+          <template v-if="peer">
+            <h2>{{ w('Subnets advertised by this peer','该节点宣告的子网') }}</h2>
+            <div class="et-card">
+              <ul v-if="peerSubnets.cidrs.length"><li v-for="cidr in peerSubnets.cidrs" :key="cidr">{{ cidr }}</li></ul>
+              <p v-else class="et-muted">{{ w('No subnet advertised in this snapshot.', '当前快照未发现子网宣告。') }}</p>
+              <p v-if="peerSubnets.next">{{ w('Next hop:', '下一跳：') }} {{ peerSubnets.next }}</p>
+              <small>{{ w('Read-only runtime data', '运行时数据 · 只读') }}</small>
+            </div>
+            <button v-if="!keepServicesMounted" class="et-button et-full" :disabled="busy" @click="openServices('routes')">{{ w('View all subnet routes','查看此网络的全部子网路由') }}</button>
+          </template>
           <h2>{{ w('Peer information','节点信息') }}</h2><dl class="et-card et-data"><div><dt>{{ w('Route','路由') }}</dt><dd>{{ isLocal ? w('Local','本机') : peer?.direct ? 'P2P' : w('Relay','中继') }}</dd></div><div><dt>{{ w('NAT type','NAT 类型') }}</dt><dd>{{ natName(isLocal ? info?.my_node_info?.stun_info?.udp_nat_type : peer?.nat) }}</dd></div><div><dt>{{ w('Version','版本') }}</dt><dd>{{ (isLocal ? info?.my_node_info?.version : peer?.version) || '—' }}</dd></div></dl>
         </template>
         <template v-else-if="screen?.page === 'config' || screen?.page === 'advanced'">

@@ -100,6 +100,7 @@ export interface NetworkConfig {
   peer_urls: string[]
 
   proxy_cidrs: string[]
+  proxy_cidr_allow?: Record<string, { addresses: string[] }>
 
   enable_vpn_portal: boolean
   vpn_portal_listen_port: number

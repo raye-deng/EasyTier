@@ -2,6 +2,14 @@ import { type Api, type NetworkTypes } from "easytier-frontend-lib";
 import * as backend from "~/composables/backend";
 
 export class GUIRemoteClient implements Api.RemoteClient {
+    get_saved_local_profile(inst_id: string) {
+        return backend.getSavedLocalProfile(inst_id);
+    }
+
+    async save_local_profile_without_restart(expected: NetworkTypes.NetworkConfig, config: NetworkTypes.NetworkConfig) {
+        await backend.saveLocalProfileWithoutRestart(expected, config);
+    }
+
     async validate_config(config: NetworkTypes.NetworkConfig): Promise<Api.ValidateConfigResponse> {
         return backend.validateConfig(config);
     }

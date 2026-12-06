@@ -253,6 +253,28 @@ async fn save_network_config(app: AppHandle, cfg: NetworkConfig) -> Result<(), S
 }
 
 #[tauri::command]
+fn get_saved_local_profile(instance_id: Uuid) -> Result<Option<NetworkConfig>, String> {
+    Ok(get_client_manager!()?.storage.saved_local_profile(instance_id))
+}
+
+#[tauri::command]
+fn save_local_profile_without_restart(
+    app: AppHandle,
+    expected: NetworkConfig,
+    config: NetworkConfig,
+) -> Result<(), String> {
+    let instance_id = config.instance_id().parse::<Uuid>().map_err(|e| e.to_string())?;
+    if config.instance_id() != expected.instance_id() {
+        return Err("Profile does not match".into());
+    }
+    config.gen_config().map_err(|e| e.to_string())?;
+    get_client_manager!()?
+        .storage
+        .save_local_profile_without_restart(&app, instance_id, &expected, config)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn validate_config(
     app: AppHandle,
     config: NetworkConfig,
@@ -743,6 +765,36 @@ mod manager {
                 network_configs: DashMap::new(),
                 enabled_networks: DashSet::new(),
             }
+        }
+
+        pub(super) fn saved_local_profile(&self, id: Uuid) -> Option<NetworkConfig> {
+            self.network_configs.get(&id).and_then(|entry| match entry.source {
+                PersistedConfigSource::User | PersistedConfigSource::Legacy => Some(entry.config.clone()),
+                PersistedConfigSource::Webhook => None,
+            })
+        }
+
+        pub(super) fn save_local_profile_without_restart(
+            &self,
+            app: &AppHandle,
+            id: Uuid,
+            expected: &NetworkConfig,
+            config: NetworkConfig,
+        ) -> anyhow::Result<()> {
+            {
+                let mut entry = self
+                    .network_configs
+                    .get_mut(&id)
+                    .ok_or_else(|| anyhow::anyhow!("No saved local profile"))?;
+                anyhow::ensure!(
+                    !matches!(entry.source, PersistedConfigSource::Webhook),
+                    "Managed profile is read-only"
+                );
+                anyhow::ensure!(&entry.config == expected, "Saved profile changed");
+                entry.config = config;
+            }
+            // Do not change enabled-network membership or restart the active instance.
+            self.save_configs(app)
         }
 
         fn save_configs(&self, app: &AppHandle) -> anyhow::Result<()> {
@@ -1376,6 +1428,8 @@ pub fn run_gui() -> std::process::ExitCode {
             remove_network_instance,
             update_network_config_state,
             save_network_config,
+            get_saved_local_profile,
+            save_local_profile_without_restart,
             validate_config,
             get_config,
             load_configs,

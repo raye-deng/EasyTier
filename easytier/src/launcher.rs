@@ -21,7 +21,7 @@ use anyhow::Context;
 use chrono::{DateTime, Local};
 use std::{
     collections::VecDeque,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, RwLock, atomic::AtomicBool},
 };
 use tokio::{
@@ -588,6 +588,16 @@ impl NetworkConfig {
 
         for n in self.proxy_cidrs.iter() {
             add_proxy_network_to_config(n, &cfg)?;
+            if let Some(allow) = self.proxy_cidr_allow.get(n) {
+                let (source, mapped) = n
+                    .split_once("->")
+                    .map_or((n.as_str(), None), |(source, mapped)| (source, Some(mapped)));
+                cfg.set_proxy_cidr_allow(
+                    source.parse()?,
+                    mapped.map(str::parse).transpose()?,
+                    allow.addresses.clone(),
+                );
+            }
         }
 
         if !self.port_forwards.is_empty() {
@@ -595,22 +605,20 @@ impl NetworkConfig {
                 self.port_forwards
                     .iter()
                     .filter(|pf| !pf.bind_ip.is_empty() && !pf.dst_ip.is_empty())
-                    .filter_map(|pf| {
-                        let bind_addr =
-                            format!("{}:{}", pf.bind_ip, pf.bind_port).parse::<SocketAddr>();
-                        let dst_addr =
-                            format!("{}:{}", pf.dst_ip, pf.dst_port).parse::<SocketAddr>();
-
-                        match (bind_addr, dst_addr) {
-                            (Ok(bind_addr), Ok(dst_addr)) => Some(PortForwardConfig {
-                                bind_addr,
-                                dst_addr,
-                                proto: pf.proto.clone(),
-                            }),
-                            _ => None,
-                        }
+                    .map(|pf| {
+                        let endpoint = |ip: &str, port: u32| -> anyhow::Result<SocketAddr> {
+                            Ok(SocketAddr::new(
+                                ip.trim_matches(['[', ']']).parse::<IpAddr>()?,
+                                u16::try_from(port)?,
+                            ))
+                        };
+                        Ok(PortForwardConfig {
+                            bind_addr: endpoint(&pf.bind_ip, pf.bind_port)?,
+                            dst_addr: endpoint(&pf.dst_ip, pf.dst_port)?,
+                            proto: pf.proto.clone(),
+                        })
                     })
-                    .collect::<Vec<_>>(),
+                    .collect::<anyhow::Result<Vec<_>>>()?,
             );
         }
 
@@ -914,17 +922,17 @@ impl NetworkConfig {
             .map(|l| l.to_string())
             .collect();
 
-        result.proxy_cidrs = config
-            .get_proxy_cidrs()
-            .iter()
-            .map(|c| {
-                if let Some(mapped) = c.mapped_cidr {
-                    format!("{}->{}", c.cidr, mapped)
-                } else {
-                    c.cidr.to_string()
-                }
-            })
-            .collect();
+        for proxy in config.get_proxy_cidrs() {
+            let cidr = if let Some(mapped) = proxy.mapped_cidr {
+                format!("{}->{}", proxy.cidr, mapped)
+            } else {
+                proxy.cidr.to_string()
+            };
+            if let Some(addresses) = proxy.allow {
+                result.proxy_cidr_allow.insert(cidr.clone(), manage::ProxyCidrAllow { addresses });
+            }
+            result.proxy_cidrs.push(cidr);
+        }
 
         let port_forwards = config.get_port_forwards();
         if !port_forwards.is_empty() {
@@ -1047,6 +1055,39 @@ mod tests {
         config.set_inst_name("default".to_string());
         config.set_listeners(vec![]);
         config
+    }
+
+    #[test]
+    fn test_android_dns_and_proxy_metadata_round_trip() -> anyhow::Result<()> {
+        let original = crate::common::config::TomlConfigLoader::new_from_str(
+            r#"
+                ipv4 = "192.0.2.10/24"
+                routes = ["203.0.113.0/24"]
+                [network_identity]
+                network_name = "synthetic-review"
+                network_secret = "test-only"
+                [flags]
+                accept_dns = true
+                [flags.split_dns]
+                "office.example.!v4" = "[::1]:5301"
+                "lab.office.example." = "[::1]:5301"
+                [[port_forward]]
+                bind_addr = "[::1]:5301"
+                dst_addr = "192.0.2.53:53"
+                proto = "tcp"
+                [[proxy_network]]
+                cidr = "198.51.100.0/24"
+                mapped_cidr = "203.0.113.0/24"
+                allow = ["192.0.2.11"]
+            "#,
+        )?;
+        let model = super::NetworkConfig::new_from_config(&original)?;
+        let result = model.gen_config()?;
+        assert_eq!(original.get_flags().split_dns, result.get_flags().split_dns);
+        assert_eq!(original.get_port_forwards(), result.get_port_forwards());
+        assert_eq!(original.get_proxy_cidrs(), result.get_proxy_cidrs());
+        assert_eq!(original.get_routes(), result.get_routes());
+        Ok(())
     }
 
     #[test]

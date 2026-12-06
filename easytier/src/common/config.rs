@@ -581,6 +581,21 @@ impl Default for TomlConfigLoader {
 }
 
 impl TomlConfigLoader {
+    pub fn set_proxy_cidr_allow(
+        &self,
+        cidr: cidr::Ipv4Cidr,
+        mapped_cidr: Option<cidr::Ipv4Cidr>,
+        addresses: Vec<String>,
+    ) {
+        if let Some(networks) = self.config.lock().unwrap().proxy_network.as_mut()
+            && let Some(network) = networks
+                .iter_mut()
+                .find(|entry| entry.cidr == cidr && entry.mapped_cidr == mapped_cidr)
+        {
+            network.allow = Some(addresses);
+        }
+    }
+
     fn normalize_config_source(config: &mut Config) {
         if matches!(
             config.source.as_ref().map(|source| source.source),

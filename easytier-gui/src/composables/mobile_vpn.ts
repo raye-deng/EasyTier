@@ -18,11 +18,13 @@ let uiPermissionDenied = false
 let uiVpnError = false
 let uiInstance: string | undefined
 let uiTunReady = false
+let uiNativeSnapshot: { routes: string[]; dns: string | null } | undefined
 
 export interface AndroidVpnView {
   attached: string[]
   permissionDenied: boolean
   error: boolean
+  snapshot?: { id: string; routes: string[]; dns: string | null }
 }
 
 export function readAndroidVpnView(): AndroidVpnView {
@@ -30,6 +32,8 @@ export function readAndroidVpnView(): AndroidVpnView {
     attached: curVpnStatus.running && uiTunReady && uiInstance ? [uiInstance] : [],
     permissionDenied: uiPermissionDenied,
     error: uiVpnError,
+    snapshot: curVpnStatus.running && uiTunReady && uiInstance && uiNativeSnapshot
+      ? { id: uiInstance, routes: [...uiNativeSnapshot.routes], dns: uiNativeSnapshot.dns } : undefined,
   }
 }
 
@@ -61,6 +65,7 @@ async function requestVpnPermission() {
 }
 
 function resetVpnConfigStatus() {
+  uiNativeSnapshot = undefined
   uiTunReady = false
   curVpnStatus.ipv4Addr = undefined
   curVpnStatus.ipv4Cidr = undefined
@@ -90,6 +95,8 @@ function syncVpnStatusFromNative(status: Awaited<ReturnType<typeof get_vpn_statu
 
   curVpnStatus.routes = [...(status?.routes ?? [])]
   curVpnStatus.dns = status?.dns ?? undefined
+  uiNativeSnapshot = Array.isArray(status?.routes)
+    ? { routes: [...status.routes], dns: status?.dns ?? null } : undefined
 }
 
 async function waitVpnStatus(target_status: boolean, timeout_sec: number) {
@@ -153,6 +160,12 @@ async function doStartVpn(ipv4Addr: string, cidr: number, routes: string[], dns?
   curVpnStatus.ipv4Cidr = cidr
   curVpnStatus.routes = routes
   curVpnStatus.dns = dns
+  try {
+    syncVpnStatusFromNative(await get_vpn_status())
+  } catch {
+    // A failed snapshot must not be presented as proof of an installed route.
+    uiNativeSnapshot = undefined
+  }
 }
 
 async function onVpnServiceStart(payload: any) {
@@ -294,6 +307,7 @@ export async function onNetworkInstanceChange(instanceId: string) {
 
     try {
       uiInstance = instanceId
+      uiNativeSnapshot = undefined
       await doStartVpn(virtual_ip, network_length, routes, dns)
     }
     catch (e) {

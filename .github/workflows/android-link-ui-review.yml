@@ -1,9 +1,9 @@
 name: Android Link UI review (ARM64)
 on:
   push:
-    branches: [work/android-blue-white-v2]
+    branches: [work/android-blue-white-v2, work/android-dns-routes]
 concurrency:
-  group: android-link-ui-review-arm64
+  group: android-link-ui-review-arm64-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read

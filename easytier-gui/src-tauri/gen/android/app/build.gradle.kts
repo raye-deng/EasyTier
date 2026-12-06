@@ -55,8 +55,8 @@ android {
         applicationId = "com.rayedeng.easytier"
         minSdk = 24
         targetSdk = 34
-        versionCode = tauriVersionCode * 10 + 2
-        versionName = "$tauriVersionName-dns.2"
+        versionCode = tauriVersionCode * 10 + 3
+        versionName = "$tauriVersionName-dns.3"
     }
     signingConfigs {
         if (!unsignedReviewBuild) create("release") {

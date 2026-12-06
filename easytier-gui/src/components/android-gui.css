@@ -136,3 +136,8 @@ html:has(.et-android) { font-size: 16px; }
 .et-config .p-panel-header { padding: 6px 3px; }
 .et-config .p-panel-content { padding: 8px 3px; }
 .et-config :is(.p-inputnumber,.p-password,.p-inputtext) { min-width: 0; }
+.et-wide .et-service-page:only-child > .et-service-body { max-width: none; }
+.et-wide .et-service-page:only-child > .et-sub { max-width: none; }
+.et-service-actions { padding-top: 10px; }
+.et-service-review { width: min(100%, 640px); margin-inline: auto; }
+.et-service-review ul, .et-android .et-card ul { padding-inline-start: 30px; }
