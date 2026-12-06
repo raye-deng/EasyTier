@@ -446,7 +446,6 @@ const configServerConnectionStatus = computed(() => {
 
 <template>
   <div id="root" class="flex flex-col" :class="{ 'link-mobile': android && !clientRunning }">
-    <header v-if="type() === 'android'" class="link-header"><strong>EasyTier Link</strong><span>{{ clientRunning ? '●' : t('client.not_running') }}</span></header>
     <Dialog v-model:visible="aboutVisible" modal :header="t('about.title')" :style="{ width: '70%' }">
       <About />
     </Dialog>

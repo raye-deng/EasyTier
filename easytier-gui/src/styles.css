@@ -53,8 +53,6 @@
 }
 .link-peers { display: none; }
 .link-mobile { background: var(--p-surface-50, #f1f6f4); font-size: 14px; }
-.link-header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; background:#123833; color:#82f5d2; }
-.link-header strong { font-size:21px; font-weight:650; letter-spacing:-0.035em; }
 .link-mobile .p-card { border-radius:16px; overflow:hidden; }
 .link-mobile .p-button { min-height:42px; border-radius:12px; }
 .link-mobile .link-peer-table { display:none; }
