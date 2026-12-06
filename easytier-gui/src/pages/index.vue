@@ -1,6 +1,7 @@
 <script setup lang="ts">
 
 import { type } from '@tauri-apps/plugin-os'
+import AndroidGui from '~/components/AndroidGui.vue'
 
 import { invoke } from '@tauri-apps/api/core'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
@@ -9,7 +10,7 @@ import { exit } from '@tauri-apps/plugin-process'
 import { I18nUtils, RemoteManagement, Utils } from "easytier-frontend-lib"
 import type { MenuItem } from 'primevue/menuitem'
 import { useTray } from '~/composables/tray'
-import { initMobileVpnService } from '~/composables/mobile_vpn'
+import { initMobileVpnService, readAndroidVpnView, retryAndroidVpn } from '~/composables/mobile_vpn'
 import { GUIRemoteClient } from '~/modules/api'
 
 import { useToast, useConfirm } from 'primevue'
@@ -20,6 +21,10 @@ import { getEasytierVersion, getServiceStatus } from '~/composables/backend'
 
 const { t, locale } = useI18n()
 const confirm = useConfirm()
+const android = type() === 'android'
+async function switchLocale() {
+  await I18nUtils.loadLanguageAsync(locale.value === 'en' ? 'cn' : 'en')
+}
 const aboutVisible = ref(false)
 const modeDialogVisible = ref(false)
 const currentMode = ref<Mode>({ mode: 'normal' })
@@ -440,7 +445,7 @@ const configServerConnectionStatus = computed(() => {
 </script>
 
 <template>
-  <div id="root" class="flex flex-col" :class="{ 'link-mobile': type() === 'android' }">
+  <div id="root" class="flex flex-col" :class="{ 'link-mobile': android && !clientRunning }">
     <header v-if="type() === 'android'" class="link-header"><strong>EasyTier Link</strong><span>{{ clientRunning ? '●' : t('client.not_running') }}</span></header>
     <Dialog v-model:visible="aboutVisible" modal :header="t('about.title')" :style="{ width: '70%' }">
       <About />
@@ -470,7 +475,10 @@ const configServerConnectionStatus = computed(() => {
 
     <Menu ref="log_menu" :model="log_menu_items_popup" :popup="true" />
 
-    <RemoteManagement v-if="clientRunning" class="flex-1 overflow-y-auto" :api="remoteClient"
+    <AndroidGui v-if="android && clientRunning" v-model="instanceId" :api="remoteClient" :vpn="readAndroidVpnView"
+      :retry-vpn="retryAndroidVpn" :copy="writeText" @about="aboutVisible = true" @language="switchLocale"
+      @server="openConfigServerDialog" @log-level="toggle_log_menu" />
+    <RemoteManagement v-else-if="clientRunning" class="flex-1 overflow-y-auto" :api="remoteClient"
       :pause-auto-refresh="isModeSaving" v-model:instance-id="instanceId" />
     <div v-else class="empty-state flex-1 flex flex-col items-center py-12">
       <i class="pi pi-server text-5xl text-secondary mb-4 opacity-50"></i>
@@ -480,7 +488,7 @@ const configServerConnectionStatus = computed(() => {
         iconPos="left" />
     </div>
 
-    <Menubar :model="setting_menu_items" breakpoint="795px">
+    <Menubar v-if="!android" :model="setting_menu_items" breakpoint="795px">
       <template #item="{ item, props }">
         <a v-if="item.key === 'logging_menu'" v-bind="props.action" @click="toggle_log_menu">
           <span :class="item.icon" />

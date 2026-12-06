@@ -16,6 +16,7 @@ import UrlListInput from './UrlListInput.vue'
 
 const props = defineProps<{
   configInvalid?: boolean
+  mobileSection?: 'network' | 'ports' | 'acl'
   hostname?: string
 }>()
 
@@ -168,7 +169,7 @@ watch(() => curNetwork.value, syncNormalizedNetwork, { immediate: true, deep: fa
     <div class="flex flex-col h-full">
       <div class="flex flex-col">
         <div class="w-full self-center ">
-          <Panel :header="t('basic_settings')">
+          <Panel v-if="!mobileSection" :header="t('basic_settings')">
             <div class="flex flex-col gap-y-2">
               <div class="flex flex-row gap-x-9 flex-wrap">
                 <div class="flex flex-col gap-2 basis-5/12 grow">
@@ -221,9 +222,9 @@ watch(() => curNetwork.value, syncNormalizedNetwork, { immediate: true, deep: fa
             </div>
           </Panel>
 
-          <Divider />
+          <Divider v-if="!mobileSection" />
 
-          <Panel :header="t('advanced_settings')" toggleable collapsed>
+          <Panel v-if="!mobileSection || mobileSection === 'network'" :header="t('advanced_settings')" :toggleable="!mobileSection" :collapsed="!mobileSection">
             <div class="flex flex-col gap-y-2">
 
               <div class="flex flex-row gap-x-9 flex-wrap">
@@ -403,9 +404,9 @@ watch(() => curNetwork.value, syncNormalizedNetwork, { immediate: true, deep: fa
             </div>
           </Panel>
 
-          <Divider />
+          <Divider v-if="!mobileSection" />
 
-          <Panel :header="t('port_forwards')" toggleable collapsed>
+          <Panel v-if="!mobileSection || mobileSection === 'ports'" :header="t('port_forwards')" :toggleable="!mobileSection" :collapsed="!mobileSection">
             <div ref="portForwardContainer" class="flex flex-col gap-y-2">
               <div class="flex flex-row gap-x-9 flex-wrap w-full">
                 <div class="flex flex-col gap-2 grow p-fluid">
@@ -492,9 +493,9 @@ watch(() => curNetwork.value, syncNormalizedNetwork, { immediate: true, deep: fa
             </div>
           </Panel>
 
-          <Divider />
+          <Divider v-if="!mobileSection" />
 
-          <Panel :header="t('acl.title')" toggleable collapsed>
+          <Panel v-if="!mobileSection || mobileSection === 'acl'" :header="t('acl.title')" :toggleable="!mobileSection" :collapsed="!mobileSection">
             <div v-if="curNetwork.acl" class="flex flex-col gap-y-2">
               <AclManager v-model="curNetwork.acl" />
             </div>
@@ -504,7 +505,7 @@ watch(() => curNetwork.value, syncNormalizedNetwork, { immediate: true, deep: fa
             </div>
           </Panel>
 
-          <div class="flex pt-6 justify-center">
+          <div v-if="!mobileSection" class="flex pt-6 justify-center">
             <Button :label="t('run_network')" icon="pi pi-arrow-right" icon-pos="right" :disabled="configInvalid"
               @click="$emit('runNetwork', curNetwork)" />
           </div>

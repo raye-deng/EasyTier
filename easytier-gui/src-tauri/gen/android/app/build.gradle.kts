@@ -44,6 +44,9 @@ val tauriVersionCode = if (tauriProperties.getProperty("tauri.android.versionNam
     major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt()
 }
 
+val unsignedReviewBuild = System.getenv("EASYTIER_LINK_UNSIGNED") == "1"
+val externalKeystore = System.getenv("EASYTIER_ANDROID_KEYSTORE_PATH")
+
 android {
     compileSdk = 34
     namespace = "com.kkrainbow.easytier"
@@ -52,21 +55,28 @@ android {
         applicationId = "com.rayedeng.easytier"
         minSdk = 24
         targetSdk = 34
-        versionCode = tauriVersionCode * 10 + 1
-        versionName = "$tauriVersionName-dns.1"
+        versionCode = tauriVersionCode * 10 + 2
+        versionName = "$tauriVersionName-dns.2"
     }
     signingConfigs {
-        create("release") {
+        if (!unsignedReviewBuild) create("release") {
             val keystorePropertiesFile = rootProject.file("keystore.properties")
             val keystoreProperties = Properties()
             if (keystorePropertiesFile.exists()) {
                 keystoreProperties.load(FileInputStream(keystorePropertiesFile))
             }
 
-            keyAlias = keystoreProperties["keyAlias"] as String
-            keyPassword = keystoreProperties["keyPassword"] as String
-            storeFile = file(keystoreProperties["storeFile"] as String)
-            storePassword = keystoreProperties["storePassword"] as String
+            if (!externalKeystore.isNullOrBlank()) {
+                storeFile = file(externalKeystore)
+                storePassword = requireNotNull(System.getenv("EASYTIER_ANDROID_STORE_PASSWORD"))
+                keyAlias = requireNotNull(System.getenv("EASYTIER_ANDROID_KEY_ALIAS"))
+                keyPassword = requireNotNull(System.getenv("EASYTIER_ANDROID_KEY_PASSWORD"))
+            } else {
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["keyPassword"] as String
+                storeFile = file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["storePassword"] as String
+            }
         }
     }
     buildTypes {
@@ -88,7 +98,7 @@ android {
                     .plus(getDefaultProguardFile("proguard-android-optimize.txt"))
                     .toList().toTypedArray()
             )
-            signingConfig = signingConfigs.getByName("release")
+            if (!unsignedReviewBuild) signingConfig = signingConfigs.getByName("release")
         }
     }
     kotlinOptions {
@@ -104,6 +114,8 @@ rust {
 }
 
 dependencies {
+    implementation("androidx.window:window:1.3.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
     implementation("androidx.webkit:webkit:1.6.1")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.8.0")

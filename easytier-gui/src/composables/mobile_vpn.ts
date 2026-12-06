@@ -14,6 +14,25 @@ interface vpnStatus {
 }
 
 let dhcpPollingTimer: NodeJS.Timeout | null = null
+let uiPermissionDenied = false
+let uiVpnError = false
+let uiInstance: string | undefined
+let uiTunReady = false
+
+export interface AndroidVpnView {
+  attached: string[]
+  permissionDenied: boolean
+  error: boolean
+}
+
+export function readAndroidVpnView(): AndroidVpnView {
+  return {
+    attached: curVpnStatus.running && uiTunReady && uiInstance ? [uiInstance] : [],
+    permissionDenied: uiPermissionDenied,
+    error: uiVpnError,
+  }
+}
+
 const DHCP_POLLING_INTERVAL = 2000 // 2秒后重试
 
 const curVpnStatus: vpnStatus = {
@@ -33,6 +52,7 @@ async function requestVpnPermission() {
   }
 
   const granted = prepare_ret?.granted ?? true
+  uiPermissionDenied = !granted
   if (!granted) {
     console.info('vpn permission request was denied or dismissed')
   }
@@ -41,6 +61,7 @@ async function requestVpnPermission() {
 }
 
 function resetVpnConfigStatus() {
+  uiTunReady = false
   curVpnStatus.ipv4Addr = undefined
   curVpnStatus.ipv4Cidr = undefined
   curVpnStatus.routes = []
@@ -101,6 +122,8 @@ async function doStartVpn(ipv4Addr: string, cidr: number, routes: string[], dns?
     return
   }
 
+  uiVpnError = false
+  uiPermissionDenied = false
   console.log('start vpn service', ipv4Addr, cidr, routes, dns)
   const request = {
     ipv4Addr: `${ipv4Addr}/${cidr}`,
@@ -136,7 +159,11 @@ async function onVpnServiceStart(payload: any) {
   console.log('vpn service start', JSON.stringify(payload))
   curVpnStatus.running = true
   if (payload.fd) {
-    await setTunFd(payload.fd).catch((e) => {
+    await setTunFd(payload.fd).then(() => {
+      uiTunReady = curVpnStatus.running
+    }).catch((e) => {
+      uiTunReady = false
+      uiVpnError = true
       console.error('set tun fd failed', e)
     })
   }
@@ -222,7 +249,8 @@ export async function onNetworkInstanceChange(instanceId: string) {
     return
   }
 
-  const virtual_ip = Utils.ipv4ToString(curNetworkInfo?.my_node_info?.virtual_ipv4.address)
+  const ipv4 = curNetworkInfo?.my_node_info?.virtual_ipv4?.address
+  const virtual_ip = ipv4 ? Utils.ipv4ToString(ipv4) : undefined
 
   if (config.dhcp && (!virtual_ip || !virtual_ip.length)) {
     console.log('DHCP enabled but no IP yet, will retry in', DHCP_POLLING_INTERVAL, 'ms')
@@ -237,7 +265,7 @@ export async function onNetworkInstanceChange(instanceId: string) {
     return
   }
 
-  let network_length = curNetworkInfo?.my_node_info?.virtual_ipv4.network_length
+  let network_length = curNetworkInfo?.my_node_info?.virtual_ipv4?.network_length
   if (!network_length) {
     network_length = 24
   }
@@ -265,6 +293,7 @@ export async function onNetworkInstanceChange(instanceId: string) {
     }
 
     try {
+      uiInstance = instanceId
       await doStartVpn(virtual_ip, network_length, routes, dns)
     }
     catch (e) {
@@ -276,6 +305,7 @@ export async function onNetworkInstanceChange(instanceId: string) {
         console.info('vpn permission request was denied or dismissed')
         return
       }
+      uiVpnError = true
       console.error('start vpn service failed', e)
     }
   }
@@ -315,11 +345,23 @@ export async function prepareVpnService(instanceId: string) {
   await requestVpnPermission()
 }
 
+export async function retryAndroidVpn(instanceId: string) {
+  await onNetworkInstanceChange(instanceId)
+}
+
 export async function syncMobileVpnService() {
   syncVpnStatusFromNative(await get_vpn_status())
   const instanceId = await findRunningTunInstanceId()
   if (instanceId) {
     console.log('vpn service sync selected instance', instanceId)
+    if (curVpnStatus.running && !uiInstance) {
+      const current = (await collectNetworkInfo(instanceId)).info.map[instanceId]
+      const address = current?.my_node_info?.virtual_ipv4?.address
+      if (address && curVpnStatus.ipv4Addr === Utils.ipv4ToString(address)) {
+        uiInstance = instanceId
+        uiTunReady = true
+      }
+    }
     await onNetworkInstanceChange(instanceId)
     return
   }

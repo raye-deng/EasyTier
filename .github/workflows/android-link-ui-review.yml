@@ -1,0 +1,64 @@
+name: Android Link UI review (ARM64)
+on:
+  push:
+    branches: [work/android-blue-white-v2]
+concurrency:
+  group: android-link-ui-review-arm64
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: aarch64-linux-android
+      ARCH: aarch64
+      EASYTIER_LINK_UNSIGNED: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set current ref as env variable
+        run: |
+          echo "GIT_DESC=$(git log -1 --format=%cd.%h --date=format:%Y-%m-%d_%H:%M:%S)" >> $GITHUB_ENV
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'build-tools;34.0.0' 'ndk;26.0.10792818' 'platforms;android-34'
+
+      - name: Setup Android Environment
+        run: |
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/ndk/26.0.10792818/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+          echo "NDK_HOME=$ANDROID_HOME/ndk/26.0.10792818/" >> $GITHUB_ENV
+
+      - name: Prepare build environment
+        uses: ./.github/actions/prepare-build
+        with:
+          target: aarch64-linux-android
+          gui: false
+          pnpm: true
+          pnpm-build-filter: 'easytier-gui^...'
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The prefix cache key, this can be changed to start a new cache manually.
+          # default: "v0-rust"
+          prefix-key: ""
+          shared-key: "gui-registry"
+          cache-targets: "false"
+
+      - name: Build
+        run: |
+          cd easytier-gui
+          pnpm tauri android build --apk --target "$ARCH" --split-per-abi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: link-ui-review-unsigned-arm64
+          path: easytier-gui/src-tauri/gen/android/app/build/outputs/apk/*/release/*.apk
+          if-no-files-found: error
